@@ -57,7 +57,7 @@ export interface Supplier {
   phone?: string;
 }
 
-// ─── Tra cứu MST (masothue) ───
+// ─── Tra cứu MST ───
 
 export interface TaxInfo {
   name?: string;

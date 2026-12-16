@@ -43,7 +43,7 @@ const form = reactive({
   phone: "",
 });
 
-// ─── Tra cứu MST (masothue) ───
+// ─── Tra cứu MST ───
 const lookupLoading = ref(false);
 const lookupResults = ref<TaxResult[]>([]);
 const lookupSelectedUrl = ref("");

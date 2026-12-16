@@ -363,11 +363,11 @@ export const api = {
       phone: c.phone ?? "",
     }),
 
-  // ─── TRA CỨU MST (masothue.com qua backend) ───
+  // ─── TRA CỨU MST (VietQR / doanhnghiep.biz / infocom.vn / masothue qua backend) ───
   /** Tra cứu MST → 1 kết quả (single), danh sách (multiple) hoặc không thấy. */
   lookupTaxCode: async (mst: string): Promise<LookupOutcome> =>
     parse<LookupOutcome>(await call<string>("lookup_tax_code", { mst })),
-  /** Lấy chi tiết từ URL masothue (dùng khi chọn trong danh sách). */
+  /** Lấy chi tiết từ URL kết quả tra cứu (dùng khi chọn trong danh sách). */
   lookupTaxDetail: async (url: string): Promise<TaxInfo> =>
     parse<TaxInfo>(await call<string>("lookup_tax_detail", { url })),
 
