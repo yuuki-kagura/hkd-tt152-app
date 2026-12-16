@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.3](https://github.com/yuuki-kagura/hkd-tt152-app/compare/v3.0.2...v3.0.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **tax-lookup:** replace masothue with fallback providers ([fb7458c](https://github.com/yuuki-kagura/hkd-tt152-app/commit/fb7458cc8a3298bab0e34163575eda156680a9df))
+
 ## [3.0.2](https://github.com/yuuki-kagura/hkd-tt152-app/compare/v3.0.1...v3.0.2) (2026-11-12)
 
 
