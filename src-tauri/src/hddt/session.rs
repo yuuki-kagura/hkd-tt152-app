@@ -189,6 +189,9 @@ mod tests {
 
     #[test]
     fn days_left_is_positive_for_a_future_expiry() {
-        assert!(days_left_until(rfc3339_to_unix("2026-12-16T05:23:45.570Z").unwrap()) > 0);
+        // A timestamp far enough in the future to guarantee at least one
+        // whole day remains (fixed dates rot as time passes).
+        let expiry = now_unix() + 2 * 86_400;
+        assert!(days_left_until(expiry) > 0);
     }
 }
