@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.4](https://github.com/yuuki-kagura/hkd-tt152-app/compare/v3.0.3...v3.0.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* **hddt:** make days_left test independent of wall-clock date ([db89841](https://github.com/yuuki-kagura/hkd-tt152-app/commit/db898414ce59ca19efe14e7375c0a16368ad4b0e))
+
 ## [3.0.3](https://github.com/yuuki-kagura/hkd-tt152-app/compare/v3.0.2...v3.0.3) (2026-12-16)
 
 
