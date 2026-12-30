@@ -144,6 +144,32 @@ export async function downloadBinary(
   return true;
 }
 
+/**
+ * Xin **đường dẫn đích** trước khi làm việc nặng (desktop), để backend ghi
+ * thẳng file lớn ra đĩa thay vì trả cả khối base64 qua IPC (gây Out of memory
+ * với ZIP hàng trăm MB).
+ *
+ * Trả:
+ * - `"web"` — đang chạy trong trình duyệt: caller tiếp tục tải Blob như cũ;
+ * - `null`  — người dùng đã huỷ hộp thoại "Lưu file";
+ * - `string` — đường dẫn người dùng chọn.
+ */
+export async function pickExportPath(filename: string): Promise<string | "web" | null> {
+  if (!inTauri) return "web";
+  const ext = extensionOf(filename);
+  const path = await save({
+    defaultPath: defaultSavePath(filename),
+    filters: ext ? [{ name: EXT_LABEL[ext] ?? ext.toUpperCase(), extensions: [ext] }] : undefined,
+  });
+  return path ?? null;
+}
+
+/** Ghi nhận file vừa được backend ghi thẳng ra đường dẫn đã chọn + mở thư mục chỉ file. */
+export async function afterSavedPath(path: string): Promise<void> {
+  rememberExportDir(path);
+  await revealItemInDir(path).catch(() => undefined);
+}
+
 /** Lưu ZIP gộp file XML hóa đơn (mime `application/zip`). */
 export async function downloadZip(filename: string, base64: string): Promise<boolean> {
   return downloadBinary(filename, base64ToBytes(base64), "application/zip");

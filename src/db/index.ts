@@ -1242,12 +1242,18 @@ export const api = {
     fromDate: string;
     toDate: string;
     extraFiles: { path: string; data: string }[];
+    /**
+     * Desktop: đường dẫn đích người dùng đã chọn — backend ghi thẳng ZIP ra đó
+     * (trả chuỗi rỗng). Bỏ trống (web): backend trả ZIP dạng base64 như cũ.
+     */
+    destPath?: string;
   }): Promise<string> =>
     call<string>("export_tax_report", {
       jobId: args.jobId,
       fromDate: args.fromDate,
       toDate: args.toDate,
       extraFiles: args.extraFiles,
+      destPath: args.destPath ?? null,
     }),
   /**
    * Ảnh chụp tiến độ + nhật ký của việc đang chạy. Trả `null` khi việc này đã

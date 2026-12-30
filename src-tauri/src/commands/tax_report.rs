@@ -176,7 +176,10 @@ async fn sold_pdf_jobs(
     Ok(jobs)
 }
 
-/// Gộp báo cáo kỳ thuế thành **1 file ZIP** rồi trả về base64.
+/// Gộp báo cáo kỳ thuế thành **1 file ZIP**.
+///
+/// Trả `""` nếu `dest_path` có (đã ghi thẳng ZIP xuống đĩa), ngược lại trả ZIP
+/// dạng base64 cho bản web.
 ///
 /// * `extra_files` — tờ khai / sổ kế toán do frontend dựng (base64);
 /// * XML hóa đơn **trong kỳ** — app tự tải phần còn thiếu trước khi gom
@@ -192,23 +195,31 @@ pub(crate) async fn export_tax_report(
     from_date: String,
     to_date: String,
     extra_files: Vec<ExtraFile>,
+    dest_path: Option<String>,
 ) -> Result<String, String> {
     // Tiến độ nằm ở ô chung (frontend hỏi lại bằng `get_job_progress`): BẮT ở
     // ngay đây và KẾT ở mọi đường ra — kể cả khi lệnh lỗi giữa chừng — nếu không
     // hộp thoại tiến độ sẽ hỏi vĩnh viễn sau một lệnh đã thất bại.
     crate::commands::progress::begin(&job_id, "Xuất báo cáo kỳ thuế");
-    let out = build_tax_report(state, app, from_date, to_date, extra_files).await;
+    let out = build_tax_report(state, app, from_date, to_date, extra_files, dest_path).await;
     crate::commands::progress::finish(out.as_ref().err().cloned());
     out
 }
 
 /// Phần việc thật — tách ra để hàm bọc trên chỉ lo begin/finish tiến độ.
+///
+/// `dest_path`: bản desktop truyền đường dẫn người dùng chọn trong hộp thoại
+/// "Lưu file" → ZIP được **ghi thẳng ra đĩa từng mục một**, không dựng cả khối
+/// vào RAM rồi chuyển base64 qua IPC (ZIP vài trăm MB → base64 + chuỗi JS làm
+/// webview Out of memory). `None` = bản web: giữ hợp đồng cũ trả base64 để
+/// trình duyệt tải Blob.
 async fn build_tax_report(
     state: State<'_, AppState>,
     app: AppHandle,
     from_date: String,
     to_date: String,
     extra_files: Vec<ExtraFile>,
+    dest_path: Option<String>,
 ) -> Result<String, String> {
     require_role(&state, &["admin", "ketoan"]).await?;
     let xml_dir = crate::commands::hddt::xml_dir(&app)?;
@@ -396,12 +407,20 @@ async fn build_tax_report(
 
     crate::commands::progress::plan(1);
     crate::commands::progress::step("Nén ZIP…");
-    let zip = pack_zip(&entries)?;
-    crate::commands::progress::tick(format!(
-        "Nén xong — {} mục, {} KB",
-        entries.len(),
-        zip.len() / 1024
-    ));
+    let (kb, encoded) = match dest_path.as_deref() {
+        // Desktop: ghi thẳng ra file người dùng đã chọn, trả chuỗi rỗng — không
+        // tạo bản ZIP/base64 khổng lồ trong RAM hay chuyển qua IPC.
+        Some(path) => {
+            let written = pack_zip_to_path(&entries, path)?;
+            (written as usize / 1024, String::new())
+        }
+        None => {
+            let zip = pack_zip(&entries)?;
+            let kb = zip.len() / 1024;
+            (kb, base64::engine::general_purpose::STANDARD.encode(zip))
+        }
+    };
+    crate::commands::progress::tick(format!("Nén xong — {} mục, {kb} KB", entries.len()));
     drop(pool);
     audit(
         &state,
@@ -413,12 +432,16 @@ async fn build_tax_report(
         ),
     )
     .await;
-    Ok(base64::engine::general_purpose::STANDARD.encode(zip))
+    Ok(encoded)
 }
 
-/// Nén các mục đã gộp thành ZIP (deflate — `zip` crate đã bật sẵn).
-fn pack_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+/// Một lượt ghi ZIP: đưa từng mục vào `ZipWriter<W>` (deflate — `zip` crate đã
+/// bật sẵn). Dùng chung cho cả bản ghi ra file lẫn bản trả base64.
+fn write_zip<W: std::io::Write + std::io::Seek>(
+    entries: &[(String, Vec<u8>)],
+    out: W,
+) -> Result<W, String> {
+    let mut w = zip::ZipWriter::new(out);
     let opts = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
     for (path, bytes) in entries {
@@ -427,9 +450,34 @@ fn pack_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
         std::io::Write::write_all(&mut w, bytes)
             .map_err(|e| format!("Ghi {path} vào ZIP lỗi: {e}"))?;
     }
-    w.finish()
-        .map_err(|e| format!("Hoàn tất ZIP lỗi: {e}"))
-        .map(|c| c.into_inner())
+    w.finish().map_err(|e| format!("Hoàn tất ZIP lỗi: {e}"))
+}
+
+/// Nén các mục đã gộp thành ZIP trong RAM (đường web — trả base64).
+fn pack_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    write_zip(entries, std::io::Cursor::new(Vec::new())).map(|c| c.into_inner())
+}
+
+/// Nén ZIP **thẳng ra file** tại `path` (đường desktop). Đệm `BufWriter` để
+/// không gọi syscall cho từng mẩu deflate; lỗi giữa chừng thì xoá file dở dang
+/// để không để lại ZIP hỏng trong thư mục người dùng. Trả kích thước (byte).
+fn pack_zip_to_path(entries: &[(String, Vec<u8>)], path: &str) -> Result<u64, String> {
+    let file = std::fs::File::create(path)
+        .map_err(|e| format!("Không tạo được file ZIP \"{path}\": {e}"))?;
+    let mut bw = std::io::BufWriter::new(file);
+    let res = write_zip(entries, &mut bw)
+        .and_then(|w| std::io::Write::flush(w).map_err(|e| format!("Hoàn tất ZIP lỗi: {e}")));
+    match res {
+        Ok(()) => {
+            let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            Ok(len)
+        }
+        Err(e) => {
+            drop(bw);
+            let _ = std::fs::remove_file(path);
+            Err(e)
+        }
+    }
 }
 
 /// `CHU-THICH.txt` — hướng dẫn mở hồ sơ, nêu rõ có gì và vì sao PDF/XML chọn
@@ -553,6 +601,34 @@ mod tests {
         );
         assert_eq!(out[0].1, b"chu thich");
         assert_eq!(out[1].1, entries[1].1, "byte không bị hỏng qua nén");
+    }
+
+    #[test]
+    fn pack_zip_to_path_writes_real_zip_to_disk() {
+        let dir = std::env::temp_dir().join(format!("hkd-tax-report-zip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bao-cao.zip");
+        let entries = vec![
+            ("CHU-THICH.txt".to_string(), b"chu thich".to_vec()),
+            (
+                "sao-luu/hkd.db".to_string(),
+                vec![0x53, 0x51, 0x4c, 0x69, 0x74, 0x65],
+            ),
+        ];
+
+        let len = pack_zip_to_path(&entries, path.to_string_lossy().as_ref()).expect("ghi ZIP");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(len, bytes.len() as u64);
+        assert_eq!([bytes[0], bytes[1]], [0x50, 0x4b], "phải là ZIP thật");
+        let out = zip_entries(&bytes);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].1, entries[1].1);
+
+        // Thư mục không tồn tại → lỗi rõ ràng, không tạo file dở dang.
+        let bad = dir.join("khong-co/thu-muc/x.zip");
+        assert!(pack_zip_to_path(&entries, bad.to_string_lossy().as_ref()).is_err());
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

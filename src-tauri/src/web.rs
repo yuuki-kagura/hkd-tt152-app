@@ -859,7 +859,8 @@ pub async fn api_invoke(
             job_id: String,
             from_date: String,
             to_date: String,
-            extra_files: Vec<commands::tax_report::ExtraFile>
+            extra_files: Vec<commands::tax_report::ExtraFile>,
+            dest_path: Option<String>
         ),
         // Tiến độ + nhật ký của việc chạy lâu (frontend hỏi định kỳ cho tới khi
         // `finished`) — xem `commands/progress.rs`.

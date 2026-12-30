@@ -7,7 +7,7 @@ import TaxEntryForm from "@/components/TaxEntryForm.vue";
 import JobProgressDialog from "@/components/JobProgressDialog.vue";
 import { TT152_BOOKS } from "@/composables/useTaxBooks";
 import { buildTaxEntryXlsx } from "@/utils/taxEntry";
-import { blobToBase64, downloadZip } from "@/utils/download";
+import { afterSavedPath, blobToBase64, downloadZip, pickExportPath } from "@/utils/download";
 import type {
   RevenueExpenseRow,
   CogsBackfillPending,
@@ -529,12 +529,17 @@ const newJobId = () =>
  */
 async function exportTaxReport() {
   if (reportExporting.value) return;
+  const { from, to } = declRange.value;
+  const name = `bao-cao-ky-thue-${from}_${to}.zip`;
+  // Hỏi chỗ lưu TRƯỚC khi dựng/nén: desktop ghi thẳng ZIP ra file đã chọn.
+  // Huỷ hộp thoại thì dừng luôn, không bắt người dùng chờ dựng xong mới biết.
+  const target = await pickExportPath(name);
+  if (target === null) return;
   reportExporting.value = true;
   const jobId = newJobId();
   startReportProgress(jobId);
   const problems: string[] = [];
   try {
-    const { from, to } = declRange.value;
     const files: { path: string; data: string }[] = [];
 
     // 1. Tờ khai 01/CNKD — lấy ĐÚNG bản đang hiện trên màn, không nạp lại,
@@ -562,9 +567,22 @@ async function exportTaxReport() {
     }
 
     // 3. Backend thêm PDF/XML hóa đơn + sao lưu CSDL rồi nén 1 ZIP.
-    const zip = await api.exportTaxReport({ jobId, fromDate: from, toDate: to, extraFiles: files });
-    const name = `bao-cao-ky-thue-${from}_${to}.zip`;
-    const saved = await downloadZip(name, zip);
+    //    Desktop: ghi thẳng vào `target` (đã chọn ở hộp thoại đầu hàm), không
+    //    kéo cả ZIP base64 qua IPC. Web: trả base64 rồi tải Blob như cũ.
+    const zip = await api.exportTaxReport({
+      jobId,
+      fromDate: from,
+      toDate: to,
+      extraFiles: files,
+      destPath: target === "web" ? undefined : target,
+    });
+    let saved: boolean;
+    if (target === "web") {
+      saved = await downloadZip(name, zip);
+    } else {
+      await afterSavedPath(target);
+      saved = true;
+    }
     // Hủy hộp thoại "Lưu file" → không toast "Đã tải"; hộp thoại nhật ký vẫn
     // giữ nguyên ở finally để đọc "✓ Hoàn tất" như bình thường.
     if (saved) {
